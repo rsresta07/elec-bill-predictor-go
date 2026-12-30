@@ -25,9 +25,13 @@ func CalculateExactBill(amps int, totalUnits float64, slabs []Slab) BillReport {
 	var energyCharge float64
 	var finalMinFee float64
 
-	for _, s := range slabs {
+	// A slab begins where the one before it ends. The Start column (21, 31, 51...) names the first unit
+	// IN the slab, so subtracting it would leave that unit out of the bill.
+	var lowerLimit float64
+
+	for _, s := range slabs { // ordered by Start
 		// 1. Check if the user's consumption even reaches this slab
-		if totalUnits > s.Start {
+		if totalUnits > lowerLimit {
 
 			// Determine units belonging to THIS slab
 			upperLimit := s.End
@@ -35,7 +39,7 @@ func CalculateExactBill(amps int, totalUnits float64, slabs []Slab) BillReport {
 				upperLimit = totalUnits
 			}
 
-			unitsInThisSlab := math.Min(totalUnits, upperLimit) - s.Start
+			unitsInThisSlab := math.Min(totalUnits, upperLimit) - lowerLimit
 
 			// 2. Apply special 5A logic for the first slab (0-20)
 			currentRate := s.Rate
@@ -53,6 +57,7 @@ func CalculateExactBill(amps int, totalUnits float64, slabs []Slab) BillReport {
 			// The rule is: your Min Fee is dictated by the highest slab you touch.
 			finalMinFee = s.MinFee
 		}
+		lowerLimit = s.End
 	}
 
 	return BillReport{
