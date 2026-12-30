@@ -106,7 +106,7 @@ func handleCalculate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	report := electricity.CalculateExactBill(amps, units, slabs)
+	report := electricity.CalculateBillOn(time.Now(), amps, units, slabs)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(report)
 }
@@ -136,8 +136,14 @@ func handlePostReading(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	readOn, err := time.Parse(time.DateOnly, input.Month)
+	if err != nil {
+		http.Error(w, `{"error": "Month must be a date like 2026-12-01"}`, http.StatusBadRequest)
+		return
+	}
+
 	slabs, _ := fetchSlabs(ctx, input.Amps)
-	billReport := electricity.CalculateExactBill(input.Amps, unitsConsumed, slabs)
+	billReport := electricity.CalculateBillOn(readOn, input.Amps, unitsConsumed, slabs)
 
 	_, err = pool.Exec(ctx, `
       INSERT INTO MeterReadings 
@@ -230,7 +236,14 @@ func handleDBForecast(w http.ResponseWriter, r *http.Request) {
 	wma := electricity.CalculateWMA(recentHistory, []float64{0.2, 0.3, 0.5})
 	linReg := electricity.CalculateLinearRegression(history)
 
+	next, err := predictNext(ctx)
+	if err != nil {
+		http.Error(w, `{"error": "Database query error"}`, http.StatusInternalServerError)
+		return
+	}
+
 	response := map[string]interface{}{
+		"next":    next,
 		"history": history,
 		"forecast": map[string]interface{}{
 			"sma_3_month":    math.Round(sma*100) / 100,
@@ -242,6 +255,58 @@ func handleDBForecast(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+// nextBill is the forecast with its date and what it would cost.
+type nextBill struct {
+	*electricity.Prediction
+	Due      string  `json:"due"`
+	Cost     float64 `json:"cost"`
+	CostLow  float64 `json:"cost_low"`
+	CostHigh float64 `json:"cost_high"`
+}
+
+// predictNext gives nil while there are fewer than two readings on different days: the first is where
+// counting starts, because nothing says how many days it covers.
+func predictNext(ctx context.Context) (*nextBill, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT billing_month, SUM(units_consumed)::float8, MAX(capacity_amps)
+		FROM MeterReadings GROUP BY billing_month ORDER BY billing_month`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var periods []electricity.Period
+	var before time.Time
+	var amps int
+	for rows.Next() {
+		var readOn time.Time
+		var units float64
+		if err := rows.Scan(&readOn, &units, &amps); err != nil {
+			return nil, err
+		}
+		if !before.IsZero() {
+			periods = append(periods, electricity.Period{Start: before, End: readOn, Units: units})
+		}
+		before = readOn
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	guess := electricity.Predict(periods)
+	if guess == nil {
+		return nil, nil
+	}
+	slabs, err := fetchSlabs(ctx, amps)
+	if err != nil {
+		return nil, err
+	}
+	due := before.AddDate(0, 0, guess.Days)
+	cost := func(units float64) float64 {
+		return math.Round(electricity.CalculateBillOn(due, amps, units, slabs).TotalAmount*100) / 100
+	}
+	return &nextBill{guess, due.Format(time.DateOnly), cost(guess.Units), cost(guess.Low), cost(guess.High)}, nil
 }
 
 func identifyTrend(reg float64, sma float64) string {

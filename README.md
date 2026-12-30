@@ -2,7 +2,7 @@
 
 A robust RESTful API built with **Go 1.22+** and **PostgreSQL** to track, calculate, and forecast electricity consumption.
 
-The API calculates precise bills using a cumulative slab-based tariff system (including special capacity rules), stores monthly meter readings, and utilizes statistical algorithms (Simple Moving Average, Weighted Moving Average, and Linear Regression) to forecast future energy usage and identify trends.
+The API calculates precise bills using a cumulative slab-based tariff system (including special capacity rules), adds the VAT of the day the meter was read, stores monthly meter readings, and utilizes statistical algorithms (Simple Moving Average, Weighted Moving Average, and Linear Regression) to forecast future energy usage and identify trends.
 
 ## ✨ Features
 
@@ -161,13 +161,18 @@ Retrieves the complete history of meter readings and billing statements, sorted 
 
 ### 4. Get Forecast
 
-Analyzes the last 6 months of database records to predict future consumption and analyze usage trends.
+Guesses the next bill. Use `next`: several methods, each counting for as much as it was right about the past bills (`electricity/predict.go`, the same as in the phone app). It is `null` until there are readings on two different days. `forecast` and `trend_direction` are the older, simpler methods and stay for other clients.
 
 * **URL:** `/api/forecast`
 * **Method:** `GET`
 * **Success Response:**
 ```json
 {
+  "next": {
+    "units": 118, "low": 95, "high": 141, "days": 30, "recent": 117, "usual": 110,
+    "last_year": null, "direction": "stable", "missed": 9,
+    "due": "2024-08-01", "cost": 1031, "cost_low": 787.5, "cost_high": 1249.5
+  },
   "forecast": {
     "sma_3_month": 110.5,
     "trend_forecast": 112.3,
@@ -185,7 +190,7 @@ Analyzes the last 6 months of database records to predict future consumption and
 
 ## 🧮 Forecasting Algorithms Used
 
-The `/api/forecast` endpoint uses three mathematical models to analyze consumption data.
+The `forecast` part of the `/api/forecast` answer uses three mathematical models to analyze consumption data.
 
 **1. Simple Moving Average (SMA)**
 Calculates the unweighted mean of the previous $n$ data points.

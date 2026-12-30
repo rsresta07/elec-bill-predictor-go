@@ -17,6 +17,7 @@ type BillReport struct {
 	TotalUnits   float64
 	EnergyCharge float64
 	MinimumFee   float64
+	VAT          float64 // only set by CalculateBillOn
 	TotalAmount  float64
 }
 
